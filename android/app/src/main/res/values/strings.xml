@@ -1,0 +1,1 @@
+<resources><string name="service_description">Draws an explicitly selected local SWZ drawing job in ibisPaint X. Checks only the active window package for safety. No network access or stored screen content. Disable this service when finished.</string></resources>

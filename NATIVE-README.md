@@ -1,0 +1,14 @@
+# SWZ Native Draw V3 (experimental)
+Additive Android companion for the existing website. It does not change the website, Pro SVG import, or Python runner. It imports the existing version-1 job JSON (including SWZ_Pro_Drawing.json). The official Android Accessibility API sends one continuous gesture per path. No root, ADB, Termux or network listener needed at drawing time. The app has no Internet or broad storage permission. It uses the Android document picker and checks the foreground package only. Accessibility access is powerful: enable it only during drawing, use it on your own blank ibisPaint X canvas, disable when finished. Never use on a lock screen, different app, or a canvas with controls in the selected box.
+
+## Build
+Extract this patch at the root of the existing Git checkout, then commit and push. Open the repository's Actions tab, choose SWZ Native APK and Run workflow on main. Download the artifact from the successful run, extract and install the debug APK. You may need to allow APK installation from your file manager temporarily; restore that setting afterward. If GitHub refuses workflow-file pushes, use its web editor to add the workflow after pushing the Android files, or grant the appropriate workflow write permission to your own Git credential. No credentials are stored in the project. GitHub-hosted build must be verified; local Android SDK was unavailable.
+
+## Run
+1. Open SWZ Native Draw. Enable its accessibility service using Android settings.
+2. Select the previously exported SWZ_Pro_Drawing.json. Enter measured visible canvas bounds (screen pixels, not document pixels). Old 120 420 960 1820 is just an estimate.
+3. Open ibisPaint X first and prepare a blank canvas, black hard brush, low stabilization. Return to SWZ, choose Fast, test 10 paths. Confirm and switch back within 15 seconds. Do not move canvas or touch while running. Return to SWZ to see status; leaving ibisPaint stops further gestures, but an in-flight stroke may finish. Undo the test strokes before starting full drawing.
+4. If Fast looks accurate, try Turbo or full drawing. If fine details vanish, reduce speed. Keep the service disabled between sessions.
+
+## Limits
+Native path delivery replaces thousands of ADB segment commands; performance depends on Android and ibisPaint sampling. The 450-path example can dispatch at most 450 gestures instead of 8,635 separate swipes; actual time and stroke fidelity need live tests. 0.45 screen-pixel simplification and shallow-corner rounding are used; sharp corners and endpoints preserved. The source path order is preserved. Android gestures do not simulate true stylus pressure, variable brush size, semantic artist planning, or full color. A poor source SVG remains a poor sketch. No claim of exact photo reproduction. Portrait only; ibisPaint X package jp.ne.ibis.ibispaintx.app only. Do not rotate or alter canvas layout. No automatic permission escalation. Debug build only, not release-signed.

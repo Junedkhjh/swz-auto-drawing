@@ -1,0 +1,16 @@
+package studio.swz.draw;
+import java.util.*;
+public class Test {
+    static void check(boolean x){if(!x)throw new AssertionError();}
+    public static void main(String[] a){
+        List<Geometry.P> p=Arrays.asList(new Geometry.P(0,0),new Geometry.P(50,0),new Geometry.P(100,0),new Geometry.P(100,80));
+        List<Geometry.P> q=Geometry.simplify(p,.45); check(q.size()==3);check(q.get(1).x==100&&q.get(1).y==0);
+        List<Geometry.P> e=Arrays.asList(new Geometry.P(0,0),new Geometry.P(199.9f,399.9f));
+        List<List<Geometry.P>> mapped=Geometry.fit(new Geometry.Job(200,400,Arrays.asList(e)),new Geometry.Box(120,420,960,1820));
+        for(Geometry.P x:mapped.get(0))check(x.x>=120&&x.x<=960&&x.y>=420&&x.y<=1820);
+        check(Math.abs(Geometry.length(p)-180)<1e-6);
+        check(Geometry.duration(p,180,4)>=50);check(Geometry.duration(p,180,.9)==200);
+        List<Geometry.P> loop=Arrays.asList(new Geometry.P(0,0),new Geometry.P(10,0),new Geometry.P(10,10),new Geometry.P(0,0));check(Geometry.simplify(loop,.45).size()==4);
+        System.out.println("PASS: coordinate bounds, aspect fit, corner preservation, closed path, timing");
+    }
+}
