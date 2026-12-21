@@ -38,7 +38,7 @@ public class IbisActivity extends Activity {
         text("4. Brush speed. Fast may lose detail if ibisPaint cannot sample the curve.");
         speed=new Spinner(this);ArrayAdapter<String> ad=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Precision • 0.9 px/ms","Fast • 2.2 px/ms","Turbo • 4.0 px/ms"});speed.setAdapter(ad);speed.setSelection(1);col.addView(speed);
         button("Test 10 continuous paths",()->prepare(10));button("Start full drawing",()->prepare(Integer.MAX_VALUE));button("Stop pending drawing",()->{if(DrawService.instance!=null)DrawService.instance.stop("Stopped by user.");});
-        text("After confirming, switch to ibisPaint X within 15 seconds. Keep the same blank canvas and selected black hard brush. Do not touch, zoom, or move it. Leave ibisPaint to stop new strokes. Turn off accessibility when done.");
+        text("Prepare a blank canvas in ibisPaint X before starting. Both drawing buttons automatically reopen ibisPaint X after confirmation; drawing starts after 8 seconds only if it is active. Keep the same canvas and black hard brush. Do not touch, zoom, or move it. Leave ibisPaint to stop new strokes. Turn off accessibility when done.");
         state=new TextView(this);state.setText(DrawService.status);state.setTextColor(ACCENT);col.addView(state);
         if(getIntent().getBooleanExtra("transferred",false)){Uri uri=Uri.fromFile(new File(getFilesDir(),"studio-job.json"));info.setText("Reading transferred job…");new Thread(()->{try{Geometry.Job j=read(uri);runOnUiThread(()->{job=j;info.setText(j.paths.size()+" original paths • "+j.w+" × "+j.h);});}catch(Exception e){runOnUiThread(()->info.setText("Invalid transferred job: "+e.getMessage()));}}).start();}
     }
@@ -52,7 +52,13 @@ public class IbisActivity extends Activity {
     }
     private void prepare(int count){
         try{if(job==null)throw new IllegalStateException("Select a drawing job first.");if(DrawService.instance==null)throw new IllegalStateException("Enable SWZ accessibility service first.");String[] s=box.getText().toString().trim().split("\\s+");if(s.length!=4)throw new IllegalArgumentException("Enter four canvas coordinates.");Geometry.Box b=new Geometry.Box(Integer.parseInt(s[0]),Integer.parseInt(s[1]),Integer.parseInt(s[2]),Integer.parseInt(s[3]));Point screen=new Point();getWindowManager().getDefaultDisplay().getRealSize(screen);if(b.l<0||b.t<0||b.r>=screen.x||b.b>=screen.y||b.r<=b.l||b.b<=b.t)throw new IllegalArgumentException("Canvas bounds outside portrait screen "+screen.x+" × "+screen.y);List<List<Geometry.P>> paths=Geometry.optimize(Geometry.fit(job,b));if(paths.isEmpty())throw new IllegalArgumentException("No drawable paths");int n=Math.min(count,paths.size());double v=new double[]{.9,2.2,4.0}[speed.getSelectedItemPosition()];
-            new AlertDialog.Builder(this).setTitle("Confirm drawing").setMessage("Draw "+n+" continuous paths only in ibisPaint X? Confirm blank canvas, black brush and measured bounds. Start after 15 seconds.").setNegativeButton("Cancel",null).setPositiveButton("Arm drawing",(dialog,which)->{if(DrawService.instance!=null)DrawService.instance.start(paths,n,v,15);}).show();
+            Intent launch=getPackageManager().getLaunchIntentForPackage(DrawService.TARGET);
+            if(launch==null)throw new IllegalStateException("ibisPaint X is not installed or cannot be opened.");
+            new AlertDialog.Builder(this).setTitle("Open ibisPaint X & draw").setMessage("Draw "+n+" continuous paths? Confirm you already opened the intended blank canvas in ibisPaint X, selected a black brush, and measured the bounds. ibisPaint X opens automatically; drawing starts after 8 seconds. If it opens the gallery or a different canvas, switch away immediately to cancel.").setNegativeButton("Cancel",null).setPositiveButton("Open & draw",(dialog,which)->{
+                DrawService service=DrawService.instance;
+                if(service==null){state.setText("Enable the drawing service first.");return;}
+                try{startActivity(launch);service.start(paths,n,v,8);}catch(RuntimeException ex){service.stop("Could not launch ibisPaint X: "+ex.getMessage());state.setText(DrawService.status);}
+            }).show();
         }catch(Exception e){new AlertDialog.Builder(this).setMessage(e.getMessage()).setPositiveButton("OK",null).show();}
     }
 }

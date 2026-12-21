@@ -16,21 +16,21 @@ public class DrawService extends AccessibilityService {
     static String status="Enable the SWZ accessibility service to start.";
     private final Handler h=new Handler(Looper.getMainLooper());
     private List<List<Geometry.P>> paths;
-    private int pos,limit,session; private double speed; private boolean running,armed;
+    private int pos,limit,session,activeWindow=-1; private double speed; private boolean running,armed;
     @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;status="Service ready. No drawing active.";}
     private boolean targetActive(){
         if(getResources().getConfiguration().orientation!=Configuration.ORIENTATION_PORTRAIT)return false;
         AccessibilityNodeInfo node=getRootInActiveWindow();if(node==null)return false;
-        try{return TARGET.contentEquals(node.getPackageName()==null?"":node.getPackageName());}finally{node.recycle();}
+        try{if(!TARGET.contentEquals(node.getPackageName()==null?"":node.getPackageName()))return false;return activeWindow<0||activeWindow==node.getWindowId();}finally{node.recycle();}
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e){if(running&&!armed&&!targetActive())stop("Stopped: left ibisPaint X. A dispatched stroke may finish.");}
     @Override public void onInterrupt(){stop("Stopped: service interrupted.");}
     @Override public void onDestroy(){stop("Service disabled.");if(instance==this)instance=null;super.onDestroy();}
-    void stop(String reason){session++;h.removeCallbacksAndMessages(null);running=false;armed=false;paths=null;status=reason;}
+    void stop(String reason){session++;h.removeCallbacksAndMessages(null);running=false;armed=false;paths=null;activeWindow=-1;status=reason;}
     void start(List<List<Geometry.P>> p,int count,double pxPerMs,int delay){
         if(running)stop("Previous job stopped.");paths=p;pos=0;limit=Math.min(count,p.size());speed=pxPerMs;running=true;armed=true;int token=++session;
         status="Armed: open your blank ibisPaint canvas. Starts after "+delay+" seconds.";
-        h.postDelayed(()->{if(token!=session)return;armed=false;next(token);},delay*1000L);
+        h.postDelayed(()->{if(token!=session)return;armed=false;if(!targetActive()){stop("ibisPaint X not active at countdown end.");return;}AccessibilityNodeInfo node=getRootInActiveWindow();if(node==null){stop("No drawing window.");return;}try{activeWindow=node.getWindowId();}finally{node.recycle();}next(token);},delay*1000L);
     }
     private Path continuous(List<Geometry.P> p){
         Path a=new Path();Geometry.P first=p.get(0);a.moveTo(first.x,first.y);
