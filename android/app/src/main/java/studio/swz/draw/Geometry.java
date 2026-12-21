@@ -12,6 +12,28 @@ final class Geometry {
         for(List<P> path:j.paths){List<P> p=new ArrayList<>();for(P q:path){P n=new P((float)(x0+q.x*s),(float)(y0+q.y*s)); if(p.isEmpty()||distance(p.get(p.size()-1),n)>.05)p.add(n);} if(p.size()>1)out.add(p);}
         return out;
     }
+    // Keep tiny source marks as real points, rather than silently dropping them.
+    static List<P> mappedPath(Job j,List<P> source,Box b){
+        double s=Math.min((b.r-b.l)/(double)j.w,(b.b-b.t)/(double)j.h);
+        double x0=b.l+((b.r-b.l)-j.w*s)/2, y0=b.t+((b.b-b.t)-j.h*s)/2;
+        List<P> mapped=new ArrayList<>();
+        for(P q:source){
+            P n=new P((float)(x0+q.x*s),(float)(y0+q.y*s));
+            if(!Float.isFinite(n.x)||!Float.isFinite(n.y)||n.x<b.l||n.x>b.r||n.y<b.t||n.y>b.b)throw new IllegalArgumentException("Mapped path outside canvas");
+            if(mapped.isEmpty()||distance(mapped.get(mapped.size()-1),n)>.05)mapped.add(n);
+        }
+        if(mapped.isEmpty())throw new IllegalArgumentException("Empty mapped path");
+        if(mapped.size()==1)return Arrays.asList(mapped.get(0),mapped.get(0));
+        List<P> out=simplify(mapped,.18);
+        // RDP can collapse very small loops. Preserve their original geometry.
+        return length(out)<.15?mapped:out;
+    }
+    static List<List<P>> testPaths(List<List<P>> paths,int count){
+        List<List<P>> out=new ArrayList<>();
+        for(List<P> q:paths){if(length(q)>=8){out.add(q);if(out.size()==count)return out;}}
+        if(out.isEmpty())for(List<P> q:paths){out.add(q);if(out.size()==count)break;}
+        return out;
+    }
     static List<P> simplify(List<P> p,double tolerance){
         int n=p.size(); if(n<=2)return p; boolean[] keep=new boolean[n];keep[0]=keep[n-1]=true;ArrayDeque<int[]> stack=new ArrayDeque<>();stack.push(new int[]{0,n-1});
         while(!stack.isEmpty()){int[] z=stack.pop();P a=p.get(z[0]),b=p.get(z[1]);double dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy,best=tolerance*tolerance;int k=-1;
@@ -26,6 +48,6 @@ final class Geometry {
     static long duration(List<P> p,double length,double pxPerMs){
         // Allow extra samples on tight turns; the platform resamples gestures.
         int turns=0; for(int i=1;i<p.size()-1;i++){P a=p.get(i-1),b=p.get(i),c=p.get(i+1);double d=distance(a,b)*distance(b,c);if(d>0&&((b.x-a.x)*(c.x-b.x)+(b.y-a.y)*(c.y-b.y))/d<.65)turns++;}
-        double v=Math.min(pxPerMs,turns>0?1.15:2.6); if(length<35)v=Math.min(v,.65); return Math.max(80,Math.max(Math.round(length/v),55L*(turns+1)));
+        double v=Math.min(pxPerMs,turns>0?1.15:2.6); if(length<35)v=Math.min(v,.65); return Math.max(length<35?140:110,Math.max(Math.round(length/v),55L*(turns+1)));
     }
 }

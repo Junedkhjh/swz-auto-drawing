@@ -26,7 +26,7 @@ public class DrawService extends AccessibilityService {
     private List<String> palette;
     private Map<String,Point> swatches;
     private Point activeSample;
-    private int canvasBottom; private boolean detectSample;
+    private int canvasBottom; private boolean detectSample, initialVisualPending;
     private String key="", currentColor="";
     private boolean running,armed,autoColor;
     private int pos,limit,session,activeWindow=-1,rejected,lastVerified=-1;
@@ -42,11 +42,12 @@ public class DrawService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e){if(running&&!armed&&e.getPackageName()!=null&&!TARGET.contentEquals(e.getPackageName())&&!targetActive())stop("Paused: left ibisPaint X. An in-flight stroke may have partly drawn.");}
     @Override public void onInterrupt(){stop("Paused: service interrupted.");}
     @Override public void onDestroy(){stop("Service disabled.");if(instance==this)instance=null;super.onDestroy();}
-    private void checkpoint(){if(!key.isEmpty())getSharedPreferences("drawing-checkpoint",MODE_PRIVATE).edit().putString("key",key).putInt("next",pos).putInt("limit",limit).apply();}
+    private boolean isTest(){return "diagnostic".equals(key)||"generated-test".equals(key);}
+    private void checkpoint(){if(!key.isEmpty()&&!isTest())getSharedPreferences("drawing-checkpoint",MODE_PRIVATE).edit().putString("key",key).putInt("next",pos).putInt("limit",limit).apply();}
     int savedPosition(String k,int n){android.content.SharedPreferences p=getSharedPreferences("drawing-checkpoint",MODE_PRIVATE);return k.equals(p.getString("key",""))&&n==p.getInt("limit",-1)?Math.max(0,Math.min(n,p.getInt("next",0))):-1;}
     void stop(String reason){if(running)checkpoint();session++;h.removeCallbacksAndMessages(null);running=false;armed=false;activeWindow=-1;watchdog=null;status=reason+(limit>0?" [confirmed "+pos+"/"+limit+"]":"");}
     void start(List<List<Geometry.P>> p,List<Integer> c,List<String> pal,int count,double pxPerMs,int delay,String k,int from,boolean automatic,Map<String,Point> sw,Point sample,int bottom){
-        if(running)stop("Previous job paused.");paths=p;colors=c;palette=pal;limit=Math.min(count,p.size());pos=Math.min(from,limit);speed=pxPerMs;key=k;running=true;armed=true;autoColor=automatic;swatches=sw;activeSample=sample;canvasBottom=bottom;detectSample=sample==null&&!pal.isEmpty();currentColor="";rejected=0;lastVerified=-1;int token=++session;checkpoint();
+        if(running)stop("Previous job paused.");paths=p;colors=c;palette=pal;limit=Math.min(count,p.size());pos=Math.min(from,limit);speed=pxPerMs;key=k;running=true;armed=true;autoColor=automatic;swatches=sw;activeSample=sample;canvasBottom=bottom;detectSample=sample==null&&!pal.isEmpty();initialVisualPending=Build.VERSION.SDK_INT>=30&&from==0&&!isTest()&&(pal.isEmpty()||"#000000".equals(pal.get(c.get(0))));currentColor="";rejected=0;lastVerified=-1;int token=++session;checkpoint();
         if(pos>=limit){stop("All planned gestures already confirmed.");return;}
         // Never trust dialog confirmation as evidence of the actual brush colour.
         status="Opening ibisPaint X • "+pos+"/"+limit+" confirmed";
@@ -98,8 +99,36 @@ public class DrawService extends AccessibilityService {
             currentColor=wanted;lastVerified=pos;next(token);
         },0);
     }
+    private boolean visibleBlack(Bitmap b,List<Geometry.P> path){
+        PathMeasure measure=new PathMeasure(continuous(path),false);float len=measure.getLength();float[] xy=new float[2];int hits=0;
+        for(int i=1;i<=9;i++){
+            if(!measure.getPosTan(len*i/10f,xy,null))continue;
+            int x=Math.round(xy[0]),y=Math.round(xy[1]);boolean dark=false;
+            for(int dy=-3;dy<=3;dy++)for(int dx=-3;dx<=3;dx++){
+                int xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=b.getWidth()||yy>=b.getHeight())continue;
+                int c=b.getPixel(xx,yy);if(Math.max(Color.red(c),Math.max(Color.green(c),Color.blue(c)))<180)dark=true;
+            }
+            if(dark)hits++;
+        }
+        return hits>=3;
+    }
     private void next(int token){
-        if(token!=session||!running)return;if(pos>=limit){if("diagnostic".equals(key)&&Build.VERSION.SDK_INT>=30){status="Checking diagnostic marks…";h.postDelayed(()->screenshot(token,b->{int passed=0;for(List<Geometry.P> path:paths){Geometry.P a=path.get(0),z=path.get(path.size()-1);int hits=0;for(int i=1;i<=9;i++){int x=Math.round(a.x+(z.x-a.x)*i/10f),y=Math.round(a.y+(z.y-a.y)*i/10f);boolean dark=false;for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++){int xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=b.getWidth()||yy>=b.getHeight())continue;int c=b.getPixel(xx,yy);if(Math.max(Color.red(c),Math.max(Color.green(c),Color.blue(c)))<180)dark=true;}if(dark)hits++;}if(hits>=6)passed++;}stop("Diagnostic: "+passed+"/3 visible black lines detected; 3 gestures confirmed. "+(passed==3?"Brush delivery test passed.":"Check brush, canvas and Quick Eyedropper."));},0),650);}else stop("Complete: all "+limit+" planned gestures confirmed (visual check still required).");return;}
+        if(token!=session||!running)return;
+        if(initialVisualPending&&pos>0&&(pos>=Math.min(10,limit)||(!palette.isEmpty()&&pos<limit&&!palette.get(colors.get(pos)).equals(palette.get(colors.get(0)))))){
+            initialVisualPending=false;
+            List<List<Geometry.P>> check=new ArrayList<>();for(int i=0;i<pos;i++)if(Geometry.length(paths.get(i))>=8)check.add(paths.get(i));
+            if(!check.isEmpty()){
+                status="Checking first visible artwork strokes…";
+                h.postDelayed(()->screenshot(token,b->{int hits=0;for(List<Geometry.P> q:check)if(visibleBlack(b,q))hits++;
+                    if(hits==0){stop("NO VISIBLE ARTWORK MARKS: Android confirmed gestures but no dark marks were detected. Inspect brush and canvas; start again on a blank canvas, not Resume.");return;}
+                    next(token);
+                },0),650);return;
+            }
+        }
+        if(pos>=limit){
+            if(isTest()&&Build.VERSION.SDK_INT>=30){status="Checking visible test marks…";h.postDelayed(()->screenshot(token,b->{int checked=0,passed=0;for(List<Geometry.P> path:paths){if(Geometry.length(path)<2)continue;checked++;if(visibleBlack(b,path))passed++;}stop("Test: "+passed+"/"+checked+" paths with visible dark marks; "+limit+" gestures confirmed. "+(checked==0?"Only tiny marks; inspect canvas manually.":passed==0?"NO VISIBLE MARKS: check brush and canvas before full drawing.":"Inspect the actual canvas before full drawing."));},0),650);}
+            else stop("Complete: all "+limit+" planned gestures confirmed (visual check still required).");return;}
+
         if(!targetActive()){stop("Paused: ibisPaint X is not the same active portrait window. Return to the same canvas, then resume.");return;}
         String wanted=palette.isEmpty()?"#000000":palette.get(colors.get(pos));
         if(!palette.isEmpty()||activeSample!=null){
@@ -110,11 +139,14 @@ public class DrawService extends AccessibilityService {
             }
             if(pos-lastVerified>=64){verifyBrush(token,wanted);return;}
         }
-        try{Path p=continuous(paths.get(pos));float len=new PathMeasure(p,false).getLength();long ms=Geometry.duration(paths.get(pos),len,speed);
+        try{List<Geometry.P> current=paths.get(pos);Path p=continuous(current);float len=new PathMeasure(p,false).getLength();
+            // A zero-length source mark is a tap, not a collapsed swipe.
+            if(len<.15f){p=new Path();p.moveTo(current.get(0).x,current.get(0).y);}
+            long ms=Geometry.duration(current,len,speed);
             if(ms>GestureDescription.getMaxGestureDuration()){stop("Paused: one path exceeds the Android gesture duration limit. Generate shorter strokes.");return;}
             GestureDescription gesture=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p,0,ms)).build();status="Drawing • "+pos+"/"+limit+" confirmed ("+Math.round(100.0*pos/limit)+"%)";watch(token,ms);
             boolean ok=dispatchGesture(gesture,new GestureResultCallback(){
-                @Override public void onCompleted(GestureDescription g){if(token!=session||!running)return;clearWatch();pos++;rejected=0;checkpoint();h.postDelayed(()->next(token),speed>=2?35:55);}
+                @Override public void onCompleted(GestureDescription g){if(token!=session||!running)return;clearWatch();pos++;rejected=0;checkpoint();h.postDelayed(()->next(token),speed>=2?65:95);}
                 @Override public void onCancelled(GestureDescription g){if(token==session)stop("Paused: Android cancelled stroke "+(pos+1)+". Inspect any partial mark before resuming.");}
             },h);
             if(!ok){clearWatch();if(++rejected<=2)h.postDelayed(()->next(token),400);else stop("Paused: Android repeatedly rejected stroke "+(pos+1)+".");}

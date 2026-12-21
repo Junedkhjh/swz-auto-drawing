@@ -9,7 +9,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('SWITZ_VERSION_CODE') ?: '9')
-        versionName '4.2.4-studio'
+        versionName '4.2.5-studio'
     }
     signingConfigs {
         if (releaseKey && releasePassword) {

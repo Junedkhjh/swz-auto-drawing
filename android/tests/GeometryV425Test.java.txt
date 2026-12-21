@@ -1,0 +1,21 @@
+package studio.swz.draw;
+import java.util.*;
+public class GeometryTest {
+ static void check(boolean b,String m){if(!b)throw new AssertionError(m);}
+ public static void main(String[] args){
+  Geometry.Box box=new Geometry.Box(8,658,1071,1721);
+  List<Geometry.P> p=Arrays.asList(new Geometry.P(0,0),new Geometry.P(1279,1279));
+  Geometry.Job j=new Geometry.Job(1280,1280,Arrays.asList(p));
+  List<Geometry.P> m=Geometry.mappedPath(j,p,box);
+  check(m.size()==2&&m.get(0).x==8&&m.get(0).y==658&&m.get(1).x<=1071&&m.get(1).y<=1721,"mapping");
+  List<Geometry.P> dot=Geometry.mappedPath(j,Arrays.asList(new Geometry.P(100,100),new Geometry.P(100,100)),box);
+  check(dot.size()==2&&Geometry.length(dot)==0,"dot preservation");
+  List<Geometry.P> loop=Geometry.mappedPath(j,Arrays.asList(new Geometry.P(10,10),new Geometry.P(10.1f,10.1f),new Geometry.P(10,10)),box);
+  check(Geometry.length(loop)>0,"tiny loop preserved");
+  List<List<Geometry.P>> q=new ArrayList<>();q.add(dot);for(int i=0;i<12;i++)q.add(m);
+  check(Geometry.testPaths(q,10).size()==10&&Geometry.testPaths(q,10).get(0)==m,"real path sampling");
+  check(Geometry.duration(dot,0,2.6)>=140,"tap dwell");
+  check(Geometry.testPaths(Collections.singletonList(dot),10).size()==1,"tiny-only fallback");
+  System.out.println("Geometry: 6 checks passed");
+ }
+}
