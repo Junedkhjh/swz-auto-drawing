@@ -1,0 +1,86 @@
+name: SWITZ Signed Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: switz-signed-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Bundle ImageTracerJS 1.2.6 (Unlicense)
+        run: |
+          npm pack imagetracerjs@1.2.6 --ignore-scripts --pack-destination /tmp
+          tar -xOf /tmp/imagetracerjs-1.2.6.tgz package/imagetracer_v1.2.6.js > android/app/src/main/assets/studio/imagetracer_v1.2.6.js
+          node --check android/app/src/main/assets/studio/imagetracer_v1.2.6.js
+      - name: Build signed release APK
+        env:
+          SWITZ_KEYSTORE_B64: ${{ secrets.SWITZ_KEYSTORE_B64 }}
+          SWITZ_SIGN_PASSWORD: ${{ secrets.SWITZ_SIGN_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SWITZ_KEYSTORE_B64" || -z "$SWITZ_SIGN_PASSWORD" ]]; then
+            echo 'Configure the two signing secrets first; no unsigned update will be published.'
+            exit 1
+          fi
+          umask 077
+          export SWITZ_KEYSTORE_FILE="$RUNNER_TEMP/switz-signing.p12"
+          trap 'rm -f "$SWITZ_KEYSTORE_FILE"' EXIT
+          printf '%s' "$SWITZ_KEYSTORE_B64" | base64 --decode > "$SWITZ_KEYSTORE_FILE"
+          unset SWITZ_KEYSTORE_B64
+          export SWITZ_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          gradle -p android --no-daemon :app:assembleRelease
+          mkdir -p release-assets
+          cp android/app/build/outputs/apk/release/app-release.apk release-assets/switz.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose release-assets/switz.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release-assets/switz.apk > "$RUNNER_TEMP/switz-badging.txt"
+          python3 - "$RUNNER_TEMP/switz-badging.txt" "$SWITZ_VERSION_CODE" <<'PY'
+          import hashlib, json, re, sys
+          from pathlib import Path
+          badging = Path(sys.argv[1]).read_text()
+          code = int(sys.argv[2])
+          match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
+          if not match or match[1] != 'studio.swz.draw' or int(match[2]) != code:
+              raise SystemExit('Unexpected APK identity or version code. Refusing to publish.')
+          apk = Path('release-assets/switz.apk')
+          manifest = dict(packageName=match[1], versionCode=code, versionName=match[3],
+                          tag=f'switz-build-{code}', size=apk.stat().st_size,
+                          sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
+          Path('release-assets/update.json').write_text(json.dumps(manifest, indent=2)+'\n')
+          PY
+      - name: Upload signed build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SWITZ-Signed-Release
+          path: release-assets/
+          if-no-files-found: error
+      - name: Publish versioned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          code=$((1000 + GITHUB_RUN_NUMBER))
+          tag="switz-build-$code"
+          prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [[ "$prev" =~ ^switz-build-([0-9]+)$ ]] && (( BASH_REMATCH[1] >= code )); then
+            echo 'This build is not newer than the current release. Run a new workflow instead of rerunning an old build.'
+            exit 1
+          fi
+          gh release create "$tag" release-assets/switz.apk release-assets/update.json \
+            --target "$GITHUB_SHA" --title "SWITZ build $code" --generate-notes --latest

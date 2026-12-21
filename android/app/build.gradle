@@ -1,7 +1,31 @@
 plugins { id 'com.android.application' }
+def releaseKey = System.getenv('SWITZ_KEYSTORE_FILE')
+def releasePassword = System.getenv('SWITZ_SIGN_PASSWORD')
 android {
     namespace 'studio.swz.draw'
     compileSdk 35
-    defaultConfig { applicationId 'studio.swz.draw'; minSdk 26; targetSdk 34; versionCode 8; versionName '4.2.3-studio' }
+    defaultConfig {
+        applicationId 'studio.swz.draw'
+        minSdk 26
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv('SWITZ_VERSION_CODE') ?: '9')
+        versionName '4.2.4-studio'
+    }
+    signingConfigs {
+        if (releaseKey && releasePassword) {
+            release {
+                storeFile file(releaseKey)
+                storePassword releasePassword
+                keyAlias 'switz'
+                keyPassword releasePassword
+                storeType 'PKCS12'
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (releaseKey && releasePassword) signingConfig signingConfigs.release
+        }
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
