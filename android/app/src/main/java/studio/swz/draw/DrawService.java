@@ -87,20 +87,89 @@ public class DrawService extends AccessibilityService {
         if(found==null){stop("Paused: could not locate the bottom brush colour square. Keep the full ibisPaint toolbar visible, or enter an optional sample override.");return false;}
         activeSample=new Point(found[0],found[1]);return true;
     }
-    private void chooseColor(int token,String wanted){
-        status="Verifying palette "+wanted+" • "+pos+"/"+limit;
-        screenshot(token,b->{if(!resolveSample(b))return;if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);return;}Point pt=swatches.get(wanted);if(!match(b,pt,wanted)){pt=null;for(Point candidate:swatches.values())if(match(b,candidate,wanted)){pt=candidate;break;}}if(!match(b,pt,wanted)){stop("Paused: swatch "+wanted+" not visible at calibrated position. Select colour manually or recalibrate.");return;}
-            if(!live(token)){stop("Paused: target changed.");return;}
-            Path p=new Path();p.moveTo(pt.x,pt.y);GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p,0,85)).build();watch(token,85);
-            boolean ok=dispatchGesture(g,new GestureResultCallback(){@Override public void onCompleted(GestureDescription x){if(token!=session)return;clearWatch();h.postDelayed(()->screenshot(token,b2->{if(!match(b2,activeSample,wanted)){stop("Paused: active colour did not match "+wanted+". No strokes drawn in the wrong colour.");return;}currentColor=wanted;lastVerified=pos;next(token);},0),650);}@Override public void onCancelled(GestureDescription x){if(token==session)stop("Paused: colour selection cancelled.");}},h);
-            if(!ok)stop("Paused: Android rejected the swatch tap.");
+    private void chooseColor(int token,String wanted){chooseColor(token,wanted,0);}
+    private void chooseColor(int token,String wanted,int attempt){
+        status="Selecting "+wanted+" • attempt "+(attempt+1);
+        screenshot(token,b->{
+            if(!resolveSample(b))return;
+            if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);return;}
+            Point pt=swatches.get(wanted);
+            if(!match(b,pt,wanted)){pt=null;for(Point candidate:swatches.values())if(match(b,candidate,wanted)){pt=candidate;break;}}
+            if(pt!=null && match(b,pt,wanted)){
+                tapColor(token,pt,()->h.postDelayed(()->confirmColor(token,wanted,attempt),650),()->retryColor(token,wanted,attempt));return;
+            }
+            // Open the calibrated bottom brush square; locate dialog controls by accessibility text.
+            tapColor(token,activeSample,()->h.postDelayed(()->openHex(token,wanted,attempt),500),()->retryColor(token,wanted,attempt));
         },0);
+    }
+    private void retryColor(int token,String wanted,int attempt){
+        if(token!=session||!running)return;
+        if(attempt>=3){stop("Paused: could not verify "+wanted+" after colour recovery. Inspect palette.");return;}
+        h.postDelayed(()->chooseColor(token,wanted,attempt+1),850);
+    }
+    private void confirmColor(int token,String wanted,int attempt){
+        screenshot(token,b->{if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);}else retryColor(token,wanted,attempt);},0);
+    }
+    private void tapColor(int token,Point pt,Runnable done,Runnable failed){
+        if(!live(token)||pt==null){stop("Paused: colour control unavailable.");return;}
+        Path p=new Path();p.moveTo(pt.x,pt.y);
+        GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p,0,85)).build();
+        watch(token,85);
+        boolean ok=dispatchGesture(g,new GestureResultCallback(){
+            @Override public void onCompleted(GestureDescription x){if(token==session&&running){clearWatch();done.run();}}
+            @Override public void onCancelled(GestureDescription x){if(token==session&&running){clearWatch();failed.run();}}
+        },h);
+        if(!ok){clearWatch();failed.run();}
+    }
+    private AccessibilityNodeInfo findControl(AccessibilityNodeInfo n,int kind){
+        if(n==null)return null;
+        String t=n.getText()==null?"":n.getText().toString().trim();
+        String d=n.getContentDescription()==null?"":n.getContentDescription().toString().trim();
+        boolean hit=kind==0?(t.matches("#[0-9a-fA-F]{6}")||d.matches("#[0-9a-fA-F]{6}")||t.equalsIgnoreCase("Color Code")||d.equalsIgnoreCase("Color Code")):kind==1?n.isEditable():t.equalsIgnoreCase("OK")||d.equalsIgnoreCase("OK");
+        if(hit&&n.isVisibleToUser())return AccessibilityNodeInfo.obtain(n);
+        for(int i=0;i<n.getChildCount();i++){AccessibilityNodeInfo c=n.getChild(i);if(c==null)continue;try{AccessibilityNodeInfo r=findControl(c,kind);if(r!=null)return r;}finally{c.recycle();}}
+        return null;
+    }
+    private AccessibilityNodeInfo control(int kind){
+        AccessibilityNodeInfo root=getRootInActiveWindow();if(root==null)return null;
+        try{if(!TARGET.contentEquals(root.getPackageName()==null?"":root.getPackageName()))return null;return findControl(root,kind);}finally{root.recycle();}
+    }
+    private boolean clickControl(AccessibilityNodeInfo n){
+        AccessibilityNodeInfo p=AccessibilityNodeInfo.obtain(n);
+        try{while(p!=null){if(p.isClickable()&&p.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;AccessibilityNodeInfo q=p.getParent();p.recycle();p=q;}return false;}finally{if(p!=null)p.recycle();}
+    }
+    private void openHex(int token,String wanted,int attempt){
+        if(token!=session||!running)return;
+        AccessibilityNodeInfo n=control(0);
+        if(n==null){stop("Paused: HEX control not exposed by ibisPaint accessibility. Manual colour selection required.");return;}
+        boolean ok;try{ok=clickControl(n);}finally{n.recycle();}
+        if(!ok){stop("Paused: HEX control could not be opened.");return;}
+        h.postDelayed(()->enterHex(token,wanted,attempt),550);
+    }
+    private void enterHex(int token,String wanted,int attempt){
+        if(token!=session||!running)return;
+        AccessibilityNodeInfo n=control(1);
+        if(n==null){stop("Paused: HEX input not exposed.");return;}
+        boolean ok;try{android.os.Bundle args=new android.os.Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,wanted.substring(1));ok=n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);}finally{n.recycle();}
+        if(!ok){stop("Paused: HEX text entry failed.");return;}
+        h.postDelayed(()->{
+            if(token!=session||!running)return;
+            AccessibilityNodeInfo button=control(2);if(button==null){stop("Paused: HEX OK button unavailable.");return;}
+            boolean clicked;try{clicked=clickControl(button);}finally{button.recycle();}
+            if(!clicked){stop("Paused: HEX confirmation failed.");return;}
+            h.postDelayed(()->{
+                if(token!=session||!running)return;
+                // Return to original drawing window before sending any strokes.
+                if(!targetActive()){stop("Paused: return to the original canvas.");return;}
+                tapColor(token,activeSample,()->h.postDelayed(()->confirmColor(token,wanted,attempt),700),()->stop("Paused: palette close failed."));
+            },600);
+        },300);
     }
     private void verifyBrush(int token,String wanted){
         status="Checking active brush "+wanted+" • "+pos+"/"+limit;
         screenshot(token,b->{
             if(!resolveSample(b))return;
-            if(!match(b,activeSample,wanted)){stop("Paused: expected "+wanted+"; detected "+(activeSample==null?"unknown":String.format(java.util.Locale.US,"#%06X",b.getPixel(activeSample.x,activeSample.y)&0xffffff))+". Set the requested brush colour; resume the same canvas. No stroke sent.");return;}
+            if(!match(b,activeSample,wanted)){if(autoColor){chooseColor(token,wanted);return;}stop("Paused: expected "+wanted+"; detected "+(activeSample==null?"unknown":String.format(java.util.Locale.US,"#%06X",b.getPixel(activeSample.x,activeSample.y)&0xffffff))+". Set the requested brush colour; resume the same canvas. No stroke sent.");return;}
             currentColor=wanted;lastVerified=pos;next(token);
         },0);
     }
