@@ -2,7 +2,7 @@ package studio.swz.draw;
 import java.util.*;
 final class Geometry {
     static final class P { final float x,y; P(float x,float y){this.x=x;this.y=y;} }
-    static final class Job { final int w,h; final List<List<P>> paths; Job(int w,int h,List<List<P>> p){this.w=w;this.h=h;paths=p;} }
+    static final class Job { final int w,h; final List<List<P>> paths; final List<Integer> colors; final List<String> palette; final double strokeWidth; Job(int w,int h,List<List<P>> p){this(w,h,p,Collections.emptyList(),Collections.emptyList(),1.2);} Job(int w,int h,List<List<P>> p,List<Integer> c,List<String> pal,double sw){this.w=w;this.h=h;paths=p;colors=c;palette=pal;strokeWidth=sw;} }
     static final class Box { final int l,t,r,b; Box(int l,int t,int r,int b){this.l=l;this.t=t;this.r=r;this.b=b;} }
     static double distance(P a,P b){return Math.hypot(a.x-b.x,a.y-b.y);}
     static List<List<P>> fit(Job j,Box b){
@@ -26,6 +26,6 @@ final class Geometry {
     static long duration(List<P> p,double length,double pxPerMs){
         // Allow extra samples on tight turns; the platform resamples gestures.
         int turns=0; for(int i=1;i<p.size()-1;i++){P a=p.get(i-1),b=p.get(i),c=p.get(i+1);double d=distance(a,b)*distance(b,c);if(d>0&&((b.x-a.x)*(c.x-b.x)+(b.y-a.y)*(c.y-b.y))/d<.65)turns++;}
-        return Math.max(50,Math.min(12000,Math.max(Math.round(length/pxPerMs),22L*(turns+1))));
+        double v=Math.min(pxPerMs,turns>0?1.15:2.6); if(length<35)v=Math.min(v,.65); return Math.max(80,Math.max(Math.round(length/v),55L*(turns+1)));
     }
 }

@@ -18,10 +18,15 @@ jobs:
           gradle-version: '8.9'
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Bundle ImageTracerJS 1.2.6 (Unlicense)
+        run: |
+          npm pack imagetracerjs@1.2.6 --ignore-scripts --pack-destination /tmp
+          tar -xOf /tmp/imagetracerjs-1.2.6.tgz package/imagetracer_v1.2.6.js > android/app/src/main/assets/studio/imagetracer_v1.2.6.js
+          node --check android/app/src/main/assets/studio/imagetracer_v1.2.6.js
       - name: Build debug APK
         run: gradle -p android --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: SWITZ-V4.1-debug
+          name: SWITZ-V4.2-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

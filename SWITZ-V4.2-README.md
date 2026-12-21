@@ -1,0 +1,35 @@
+# SWITZ V4.2 — Adaptive strokes and reliable replay (experimental)
+
+Apply this patch at the root of the existing `Junedkhjh/swz-auto-drawing` repository, over V4.1. It updates the Android assets, source and APK build workflow. The separate hosted website is unchanged. No private reference image, screenshot or drawing job is included in the patch. A new build is required.
+
+## What changed
+- Pro Strokes: select Source palette (recommended for close tonal reproduction) or Adaptive black ink (stylized sketch). The new planner uses overlapping connected sweeps for solid masses, local structure-tensor direction for curved midtone marks, and contrast contours. Colour mode uses grouped opaque palette strokes rather than diagonal hatching. Source palette count and preview brush width are adjustable. The eight quality presets remain; changing quality sets a sensible brush width, which you can override.
+- CI bundles `imagetracerjs@1.2.6` (The Unlicense, Andras Jankovics) from npm, without package install scripts. It supplies colour-quantization palette data through `imagedataToTracedata`. SWITZ's deterministic local histogram fallback works if the library is unavailable. Original Linedraw and SVG import remain. These are procedural algorithms; no Paint Transformer weights or neural semantic feature detector are bundled.
+- The preview and JSON v2 colour jobs use the same stroke width, colours and paths. v1 monochrome jobs remain supported. The preview is a mathematical replay, not a photograph of the actual ibisPaint canvas. The existing Python runner does not support the new v2 colour jobs.
+- The native app automatically opens ibisPaint X after confirmation. Detail-safe timing reduces speed on short strokes and turns. Gestures advance the checkpoint only on Android's completed callback. Rejected gestures get limited retry; cancelled/timeout gestures pause rather than being silently skipped. A checkpoint is saved locally, and Resume requires matching geometry, palette, canvas bounds and document dimensions. Android callbacks confirm gesture delivery, not the presence or appearance of every stroke. The current canvas/layer, zoom and brush must stay unchanged. A partially cancelled stroke may need inspection or undo before resuming.
+- New logo entry animation, fade/slide studio UI transitions and animated progress. Browser reduced-motion preference is respected by CSS.
+
+## Install and build
+From the existing local repository:
+```
+cd ~/swz-auto-drawing
+unzip -o /sdcard/.android/srt/bot/SWITZ_V4.2_Patch.zip && git add . && git commit -m "SWITZ V4.2 Adaptive Strokes and Resume" && git push origin main
+```
+Open Actions > SWITZ Android APK > Run workflow on main. The expected artifact is `SWITZ-V4.2-debug` if the build passes. Extract app-debug.apk. Android SDK compilation and phone behavior have not been tested locally. Debug builds from different CI signing keys may not install over each other. Back up projects before considering any uninstall.
+
+## Draw with the matching brush
+1. Open SWITZ > Pro Strokes. Import an image, choose Source palette or black ink, and generate. Inspect the actual replay preview. Send to ibisPaint.
+2. Prepare the intended blank ibisPaint canvas in portrait with a hard round brush. Enable SWITZ's accessibility service only for this session. Enter the full visible canvas's physical screen bounds and its document width/height (e.g. 2048 2048 for a square canvas). The aspect ratios must match; do not use the old arbitrary rectangular box. The default `0 650 1079 1729` is only an estimate for the previous Realme 6 screenshot; measure the current UI. A small inset avoids starting gestures at screen edges.
+3. Calculate matching brush size. Set that size and 100% opacity in ibisPaint; low stabilization. True stylus pressure is not supported by Accessibility gestures. A different brush texture, anti-aliasing or opacity changes the result.
+4. For a monochrome job use black. For a palette job use one of the following two modes.
+   - Manual palette mode: set the hex colour shown in the confirmation, start. SWITZ pauses at the next colour and displays its hex value. Set that colour on the same canvas and choose Resume full drawing. Repeat per colour group.
+   - Experimental verified swatches (Android 11+): only if your ibisPaint layout exposes visible, preconfigured palette swatches and a solid active-colour indicator outside the drawing area. Create the exported colours in ibisPaint and measure their centres; enter one line `#RRGGBB X Y` per swatch and the active colour sample X Y. Enable Auto select verified visible swatches. SWITZ samples the screen locally before selecting the swatch and after the tap to verify the active colour. It stops if either colour sample does not match or the window changes. The screenshot is not stored or sent anywhere. No automatic arbitrary picker/brush dialog automation is implemented; if the swatches are not visible in your layout, use manual colour passes instead.
+5. Test 10 continuous paths on a disposable blank canvas. Undo the test before Start full drawing. Confirm the brush, intended canvas and bounds. ibisPaint launches and starts after the countdown. Do not zoom, pan, switch layers, rotate or touch while drawing. Returning to SWITZ pauses the run; the currently dispatched mark may finish or partially draw. Resume only on the same untouched partial canvas; never resume on a different document or after undoing completed marks.
+6. The status reports confirmed/total. Complete means all planned Android gestures returned completed, not a pixel-perfect match. Repeated cancellations, invalid calibration, unavailable swatches or Android restrictions are reported rather than hidden. Turbo prioritizes fidelity on tiny paths and curves; full detailed drawings can still take substantial time. No guarantee of exact reproduction, natural human authorship or uninterrupted Android operation.
+
+## Validation performed locally
+- JavaScript syntax and Chromium browser generation on a cropped previously supplied portrait (reference not included in the patch): 1280×1280 source palette (local fallback), 9,213 paths / 43,149 segments; black ink, 4,370 paths / 46,286 segments. Both generated JSON files passed bounds/count/palette checks. Brush width 5.3 logical px from the quality preset. Actual PNG previews exported from canvas.
+- Standalone Java Geometry test compiled and passed (corner preservation, fitting, timing and adaptive speed).
+- ImageTracerJS dependency download, full Android compilation, swatch screenshot/click flow, auto-launch and replay/resume on the user's phone remain to be tested. The container had no Android SDK and outbound CDN access was unavailable.
+
+Sources: https://github.com/jankovicsandras/imagetracerjs (bundled dependency via pinned npm version); https://github.com/LingDong-/linedraw (existing integration); https://github.com/wzmsltw/PaintTransformer (research reference only, not bundled); https://developer.android.com/reference/android/accessibilityservice/AccessibilityService (Android gesture/screenshot APIs).
