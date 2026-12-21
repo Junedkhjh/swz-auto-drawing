@@ -1,0 +1,13 @@
+# SWITZ 4.3.0 — contour fidelity and update discovery
+
+Base: main at 7e2c4be631b1640e1e11dda309abeb692c2a57da (V4.2.5).
+
+New default Pro engine traces nested offset contours within quantized reference colour regions. It uses deterministic residual marks for thin areas, no random shading. Source is decoded locally. A dedicated cancellable web worker runs the new planner. The Pro preview, replay and PNG export all use the generated stroke data. The previous painterly engine is independent and is now labelled as such. Classic and linedraw modes remain available.
+
+The new plan uses the existing fixed-width native gesture runner. Test 10 now selects paths across the complete job rather than just the first dark region. Palette stops show a toast for the next requested colour. Colour selection still requires manual passes or configured visible swatches. True stylus pressure, automatic arbitrary HEX entry, exact reproduction and automatic correction are not implemented. The app must remain on the intended ibisPaint canvas, with a calibrated hard round brush. The same-plan replay in SWITZ does not require ibisPaint colour selection. It is a simulation, not a screen recording of actual brush gestures.
+
+Update Center discovers published signed build tags from the GitHub releases API, uses non-cached requests, verifies the tag-specific update manifest, and shows installed and server build codes. It does not report latest on a network error or offer downgrades. Signature and SHA-256 checks and Android's installation confirmation are unchanged. GitHub API access/rate limits and the Android installer still require testing. If the old updater fails to detect this release, open the project's releases page and install the signed APK over the existing signed app (no uninstall). Preserve the original signing key. Do not publish a debug APK as an update.
+
+Local validation: JavaScript syntax; deterministic synthetic black/gray and blank-image tests; geometry bounds, palette indexes and segment budget on a portrait cropped from the user-provided reference screenshot at 768 and 1280 pixels; Java geometry sampling and release-tag number parsing. At 768 px with 3.4 px brush and 12 grayscale levels, 25,251 paths and 53,303 segments. At 1280 px with 5.3 px brush and 12 grayscale levels, 34,372 paths and 79,978 segments. Actual drawing can take a long time: thousands of marks are dispatched separately. Neither the Android APK build nor the live drawing/update flow has been tested here. No Mappa source was identified or incorporated.
+
+Build: apply the ZIP at repo root, commit/push main, then run the existing switz-release.yml workflow. No signing secret or workflow change required.

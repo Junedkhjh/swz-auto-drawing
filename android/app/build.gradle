@@ -8,8 +8,8 @@ android {
         applicationId 'studio.swz.draw'
         minSdk 26
         targetSdk 34
-        versionCode Integer.parseInt(System.getenv('SWITZ_VERSION_CODE') ?: '9')
-        versionName '4.2.5-studio'
+        versionCode Integer.parseInt(System.getenv('SWITZ_VERSION_CODE') ?: '10')
+        versionName '4.3.0-studio'
     }
     signingConfigs {
         if (releaseKey && releasePassword) {

@@ -1,0 +1,1 @@
+'use strict';importScripts('tone-strokes.js','fidelity.js');self.onmessage=({data:d})=>{try{const job=SWITZFidelity.generate(new Uint8ClampedArray(d.rgba),d.w,d.h,d.quality,d.style,d.opt);self.postMessage({type:'done',job});}catch(e){self.postMessage({type:'error',message:String(e.message||e)});}};

@@ -30,8 +30,9 @@ final class Geometry {
     }
     static List<List<P>> testPaths(List<List<P>> paths,int count){
         List<List<P>> out=new ArrayList<>();
-        for(List<P> q:paths){if(length(q)>=8){out.add(q);if(out.size()==count)return out;}}
-        if(out.isEmpty())for(List<P> q:paths){out.add(q);if(out.size()==count)break;}
+        List<List<P>> candidates=new ArrayList<>();for(List<P> q:paths)if(length(q)>=8)candidates.add(q);
+        if(candidates.isEmpty())candidates.addAll(paths);
+        int n=Math.min(count,candidates.size());for(int i=0;i<n;i++){int k=n==1?0:(int)((long)i*(candidates.size()-1)/(n-1));out.add(candidates.get(k));}
         return out;
     }
     static List<P> simplify(List<P> p,double tolerance){
