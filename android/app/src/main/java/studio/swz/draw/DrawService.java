@@ -28,7 +28,7 @@ public class DrawService extends AccessibilityService {
     private Point activeSample;
     private String key="", currentColor="";
     private boolean running,armed,autoColor;
-    private int pos,limit,session,activeWindow=-1,rejected;
+    private int pos,limit,session,activeWindow=-1,rejected,lastVerified=-1;
     private double speed;
     private Runnable watchdog;
     @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;status="Service ready. No drawing active.";}
@@ -45,9 +45,9 @@ public class DrawService extends AccessibilityService {
     int savedPosition(String k,int n){android.content.SharedPreferences p=getSharedPreferences("drawing-checkpoint",MODE_PRIVATE);return k.equals(p.getString("key",""))&&n==p.getInt("limit",-1)?Math.max(0,Math.min(n,p.getInt("next",0))):-1;}
     void stop(String reason){if(running)checkpoint();session++;h.removeCallbacksAndMessages(null);running=false;armed=false;activeWindow=-1;watchdog=null;status=reason+(limit>0?" [confirmed "+pos+"/"+limit+"]":"");}
     void start(List<List<Geometry.P>> p,List<Integer> c,List<String> pal,int count,double pxPerMs,int delay,String k,int from,boolean automatic,Map<String,Point> sw,Point sample){
-        if(running)stop("Previous job paused.");paths=p;colors=c;palette=pal;limit=Math.min(count,p.size());pos=Math.min(from,limit);speed=pxPerMs;key=k;running=true;armed=true;autoColor=automatic;swatches=sw;activeSample=sample;currentColor="";rejected=0;int token=++session;checkpoint();
+        if(running)stop("Previous job paused.");paths=p;colors=c;palette=pal;limit=Math.min(count,p.size());pos=Math.min(from,limit);speed=pxPerMs;key=k;running=true;armed=true;autoColor=automatic;swatches=sw;activeSample=sample;currentColor="";rejected=0;lastVerified=-1;int token=++session;checkpoint();
         if(pos>=limit){stop("All planned gestures already confirmed.");return;}
-        if(!autoColor&&!palette.isEmpty())currentColor=palette.get(colors.get(pos)); // user explicitly confirms this colour in the dialog
+        // Never trust dialog confirmation as evidence of the actual brush colour.
         status="Opening ibisPaint X • "+pos+"/"+limit+" confirmed";
         h.postDelayed(()->{if(token!=session)return;armed=false;activeWindow=targetWindow();if(activeWindow<0){stop("Paused: ibisPaint X not active at countdown end.");return;}next(token);},delay*1000L);
     }
@@ -76,17 +76,32 @@ public class DrawService extends AccessibilityService {
     }
     private void chooseColor(int token,String wanted){
         status="Verifying palette "+wanted+" • "+pos+"/"+limit;
-        screenshot(token,b->{if(match(b,activeSample,wanted)){currentColor=wanted;next(token);return;}Point pt=swatches.get(wanted);if(!match(b,pt,wanted)){stop("Paused: swatch "+wanted+" not visible at calibrated position. Select colour manually or recalibrate.");return;}
+        screenshot(token,b->{if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);return;}Point pt=swatches.get(wanted);if(!match(b,pt,wanted)){stop("Paused: swatch "+wanted+" not visible at calibrated position. Select colour manually or recalibrate.");return;}
             if(!live(token)){stop("Paused: target changed.");return;}
             Path p=new Path();p.moveTo(pt.x,pt.y);GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p,0,85)).build();watch(token,85);
-            boolean ok=dispatchGesture(g,new GestureResultCallback(){@Override public void onCompleted(GestureDescription x){if(token!=session)return;clearWatch();h.postDelayed(()->screenshot(token,b2->{if(!match(b2,activeSample,wanted)){stop("Paused: active colour did not match "+wanted+". No strokes drawn in the wrong colour.");return;}currentColor=wanted;next(token);},0),650);}@Override public void onCancelled(GestureDescription x){if(token==session)stop("Paused: colour selection cancelled.");}},h);
+            boolean ok=dispatchGesture(g,new GestureResultCallback(){@Override public void onCompleted(GestureDescription x){if(token!=session)return;clearWatch();h.postDelayed(()->screenshot(token,b2->{if(!match(b2,activeSample,wanted)){stop("Paused: active colour did not match "+wanted+". No strokes drawn in the wrong colour.");return;}currentColor=wanted;lastVerified=pos;next(token);},0),650);}@Override public void onCancelled(GestureDescription x){if(token==session)stop("Paused: colour selection cancelled.");}},h);
             if(!ok)stop("Paused: Android rejected the swatch tap.");
+        },0);
+    }
+    private void verifyBrush(int token,String wanted){
+        status="Checking active brush "+wanted+" • "+pos+"/"+limit;
+        screenshot(token,b->{
+            if(!match(b,activeSample,wanted)){stop("Paused: actual brush does not match "+wanted+". Set the requested colour and resume on the same canvas. No stroke sent for this pass.");return;}
+            currentColor=wanted;lastVerified=pos;next(token);
         },0);
     }
     private void next(int token){
         if(token!=session||!running)return;if(pos>=limit){stop("Complete: all "+limit+" planned gestures confirmed (visual check still required).");return;}
         if(!targetActive()){stop("Paused: ibisPaint X is not the same active portrait window.");return;}
-        if(!palette.isEmpty()){String wanted=palette.get(colors.get(pos));if(!wanted.equals(currentColor)){if(autoColor)chooseColor(token,wanted);else stop("Colour change: select "+wanted+" in ibisPaint, then use Resume in SWITZ.");return;}}
+        String wanted=palette.isEmpty()?"#000000":palette.get(colors.get(pos));
+        if(!palette.isEmpty()||activeSample!=null){
+            if(!wanted.equals(currentColor)){
+                if(autoColor){chooseColor(token,wanted);return;}
+                if(!currentColor.isEmpty()){stop("Colour change: select "+wanted+" in ibisPaint, then use Resume in SWITZ.");return;}
+                verifyBrush(token,wanted);return;
+            }
+            if(pos-lastVerified>=64){verifyBrush(token,wanted);return;}
+        }
         try{Path p=continuous(paths.get(pos));float len=new PathMeasure(p,false).getLength();long ms=Geometry.duration(paths.get(pos),len,speed);
             if(ms>GestureDescription.getMaxGestureDuration()){stop("Paused: one path exceeds the Android gesture duration limit. Generate shorter strokes.");return;}
             GestureDescription gesture=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p,0,ms)).build();status="Drawing • "+pos+"/"+limit+" confirmed ("+Math.round(100.0*pos/limit)+"%)";watch(token,ms);

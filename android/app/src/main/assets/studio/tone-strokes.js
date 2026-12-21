@@ -24,10 +24,14 @@ function generate(rgba,w,h,quality,style='both',opt={}){
  function fill(mask,id){let gap=Math.max(.9,width*.70),previous=[],active=[];for(let yf=radius*.35;yf<h;yf+=gap){let y=Math.min(h-1,yf),runs=[];let start=-1;for(let x=0;x<=w;x++){let on=x<w&&mask(at(x,y));if(on&&start<0)start=x;if(!on&&start>=0){let end=x-1;let a=Math.min(end,start+radius*.35),b=Math.max(a,end-radius*.35);if(b-a<.15){a=Math.max(0,(start+end)/2-.12);b=Math.min(w-1,a+.24);}runs.push([[a,y],[b,y]]);start=-1;}}
  const used=new Set();let next=[];for(let run of runs){let best=-1,bd=Infinity,reverse=false;for(let j=0;j<previous.length;j++){if(used.has(j))continue;let p=previous[j],last=p[p.length-1];for(let k=0;k<2;k++){let d=Math.hypot(last[0]-run[k][0],last[1]-run[k][1]);if(d<bd&&d<=gap*2.4&&p.length<24&&p.reduce((sum,q,i)=>i?sum+Math.hypot(q[0]-p[i-1][0],q[1]-p[i-1][1]):0,0)<3500&&safeLine(last,run[k],mask)){best=j;bd=d;reverse=k===1}}}if(reverse)run.reverse();if(best>=0){used.add(best);let p=previous[best];p.push(...run);next.push(p)}else next.push(run)}for(let j=0;j<previous.length;j++)if(!used.has(j)){add(previous[j],id);if(!color)mark(previous[j]);}previous=next;}
  for(let p of previous){add(p,id);if(!color)mark(p);}}
- if(color){ // Opaque palette regions: light-to-dark. White background needs no strokes.
-  for(let id of ranks){if(pal.colors[id].every(v=>v>=248))continue;fill(i=>labels[i]===id,id);}
+ const paper=i=>rgba[4*i]>=245&&rgba[4*i+1]>=245&&rgba[4*i+2]>=245;
+ if(color){ // Opaque palette regions: light-to-dark. Preserve original near-white paper.
+  for(let id of ranks){if(pal.colors[id].every(v=>v>=248))continue;fill(i=>labels[i]===id&&!paper(i),id);}
  }else{
-  if(style!=='hatch'&&root.SWZEngine){const e=root.SWZEngine.generate(gray,w,h,{mode:'edge',threshold:quality>=768?179:165,minlength:quality>=768?2:4});let ep=e.paths.sort((a,b)=>b.length-a.length);for(let p of ep){add(p);mark(p);}}
+  if(style!=='hatch'&&root.SWZEngine){const e=root.SWZEngine.generate(gray,w,h,{mode:'edge',threshold:quality>=768?179:165,minlength:quality>=768?2:4});let ep=e.paths.sort((a,b)=>b.length-a.length);for(let p of ep){ // Keep contour centre-lines on actual ink, not the light side of a contrast edge.
+     let run=[]; const flush=()=>{if(run.length>=2){add(run);mark(run);}run=[];};
+     for(let j=1;j<p.length;j++){const a=p[j-1],b=p[j],steps=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])));let last=null;for(let k=0;k<=steps;k++){let x=a[0]+(b[0]-a[0])*k/steps,y=a[1]+(b[1]-a[1])*k/steps;if(gray[at(x,y)]<220&&!paper(at(x,y))){if(!last){const q=run[run.length-1];if(!q||Math.hypot(q[0]-x,q[1]-y)>.001)run.push([x,y]);}last=[x,y];}else{if(last){let q=run[run.length-1];if(Math.hypot(q[0]-last[0],q[1]-last[1])>.001)run.push(last);last=null;}flush();}}if(last){let q=run[run.length-1];if(Math.hypot(q[0]-last[0],q[1]-last[1])>.001)run.push(last);}}flush();}
+}
   if(style!=='contours'){
    fill(i=>gray[i]<72,0);
    // Residual tone strokes: randomized sampling, local structure-tensor tangent,
