@@ -65,7 +65,12 @@ public class DrawService extends AccessibilityService {
     private void clearWatch(){if(watchdog!=null)h.removeCallbacks(watchdog);watchdog=null;}
     private void watch(int token,long ms){clearWatch();watchdog=()->{if(token==session&&running)stop("Paused: gesture callback timed out. Inspect the last mark before resuming.");};h.postDelayed(watchdog,ms+2500);}
     private boolean live(int token){return token==session&&running&&targetActive();}
-    private static boolean match(Bitmap b,Point p,String hex){if(p==null||p.x<1||p.y<1||p.x>=b.getWidth()-1||p.y>=b.getHeight()-1)return false;int want=Color.parseColor(hex),ok=0;for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){int v=b.getPixel(p.x+dx,p.y+dy);if(Math.max(Math.abs(Color.red(v)-Color.red(want)),Math.max(Math.abs(Color.green(v)-Color.green(want)),Math.abs(Color.blue(v)-Color.blue(want))))<=18)ok++;}return ok>=7;}
+    private static boolean match(Bitmap b,Point p,String hex){if(p==null||p.x<1||p.y<1||p.x>=b.getWidth()-1||p.y>=b.getHeight()-1)return false;int want=Color.parseColor(hex),ok=0;for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){int v=b.getPixel(p.x+dx,p.y+dy);if(Math.max(Math.abs(Color.red(v)-Color.red(want)),Math.max(Math.abs(Color.green(v)-Color.green(want)),Math.abs(Color.blue(v)-Color.blue(want))))<=toneTolerance(v,want))ok++;}return ok>=7;}
+    private static int toneTolerance(int a,int b){
+        int ar=Color.red(a),ag=Color.green(a),ab=Color.blue(a),br=Color.red(b),bg=Color.green(b),bb=Color.blue(b);
+        int am=Math.max(ar,Math.max(ag,ab)),bm=Math.max(br,Math.max(bg,bb));
+        return am<=64 && bm<=64 && am-Math.min(ar,Math.min(ag,ab))<=12 && bm-Math.min(br,Math.min(bg,bb))<=12 ? 28 : 18;
+    }
     interface ImageCheck{void accept(Bitmap b);}
     private void screenshot(int token,ImageCheck check,int retry){
         if(!live(token)){if(token==session)stop("Paused: target window changed before colour verification.");return;}
@@ -84,7 +89,7 @@ public class DrawService extends AccessibilityService {
     }
     private void chooseColor(int token,String wanted){
         status="Verifying palette "+wanted+" • "+pos+"/"+limit;
-        screenshot(token,b->{if(!resolveSample(b))return;if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);return;}Point pt=swatches.get(wanted);if(!match(b,pt,wanted)){stop("Paused: swatch "+wanted+" not visible at calibrated position. Select colour manually or recalibrate.");return;}
+        screenshot(token,b->{if(!resolveSample(b))return;if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);return;}Point pt=swatches.get(wanted);if(!match(b,pt,wanted)){pt=null;for(Point candidate:swatches.values())if(match(b,candidate,wanted)){pt=candidate;break;}}if(!match(b,pt,wanted)){stop("Paused: swatch "+wanted+" not visible at calibrated position. Select colour manually or recalibrate.");return;}
             if(!live(token)){stop("Paused: target changed.");return;}
             Path p=new Path();p.moveTo(pt.x,pt.y);GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p,0,85)).build();watch(token,85);
             boolean ok=dispatchGesture(g,new GestureResultCallback(){@Override public void onCompleted(GestureDescription x){if(token!=session)return;clearWatch();h.postDelayed(()->screenshot(token,b2->{if(!match(b2,activeSample,wanted)){stop("Paused: active colour did not match "+wanted+". No strokes drawn in the wrong colour.");return;}currentColor=wanted;lastVerified=pos;next(token);},0),650);}@Override public void onCancelled(GestureDescription x){if(token==session)stop("Paused: colour selection cancelled.");}},h);
@@ -134,7 +139,6 @@ public class DrawService extends AccessibilityService {
         if(!palette.isEmpty()||activeSample!=null){
             if(!wanted.equals(currentColor)){
                 if(autoColor){chooseColor(token,wanted);return;}
-                if(!currentColor.isEmpty()){stop("Colour change: select "+wanted+" in ibisPaint, then use Resume in SWITZ.");return;}
                 verifyBrush(token,wanted);return;
             }
             if(pos-lastVerified>=64){verifyBrush(token,wanted);return;}

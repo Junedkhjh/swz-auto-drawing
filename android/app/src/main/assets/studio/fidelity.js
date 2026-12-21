@@ -25,16 +25,23 @@ function generate(rgba,w,h,quality,style='both',opt={}){
   for(let y=miny;y<=maxy;y++)for(let x=minx;x<=maxx;x++){let i=y*w+x;if(!dist[i])continue;let d=dist[i];if(x===0||y===0||x===w-1||y===h-1)d=1;if(x)d=Math.min(d,dist[i-1]+1);if(y){d=Math.min(d,dist[i-w]+1);if(x)d=Math.min(d,dist[i-w-1]+1.4142);if(x<w-1)d=Math.min(d,dist[i-w+1]+1.4142);}dist[i]=d;}
   for(let y=maxy;y>=miny;y--)for(let x=maxx;x>=minx;x--){let i=y*w+x;if(!dist[i])continue;let d=dist[i];if(x<w-1)d=Math.min(d,dist[i+1]+1);if(y<h-1){d=Math.min(d,dist[i+w]+1);if(x)d=Math.min(d,dist[i+w-1]+1.4142);if(x<w-1)d=Math.min(d,dist[i+w+1]+1.4142);}dist[i]=d;let v=d-.5;if(v>=radius*.85)band[i]=1+Math.floor((v-radius*.85)/step);}
   // Build nested offset contours. Each shared grid edge is emitted once per band transition.
-  const levels=new Map();function edge(a,b,lo,hi){for(let k=lo+1;k<=hi;k++){if(style==='contours'&&k>1)continue;let g=levels.get(k);if(!g){g=new Map();levels.set(k,g);}if(!g.has(a))g.set(a,[]);if(!g.has(b))g.set(b,[]);g.get(a).push(b);g.get(b).push(a);}}
+  const levels=new Map();function edge(a,b,lo,hi){for(let k=lo+1;k<=hi;k++){if(k>1)continue;let g=levels.get(k);if(!g){g=new Map();levels.set(k,g);}if(!g.has(a))g.set(a,[]);if(!g.has(b))g.set(b,[]);g.get(a).push(b);g.get(b).push(a);}}
   const get=(x,y)=>x<0||x>=w||y<0||y>=h?0:band[y*w+x];
   for(let y=miny;y<=maxy+1;y++)for(let x=minx;x<=maxx+1;x++){if(x<=w&&y<h){let a=get(x-1,y),b=get(x,y);if(a!==b)edge(y*stride+x,(y+1)*stride+x,Math.min(a,b),Math.max(a,b));}if(y<=h&&x<w){let a=get(x,y-1),b=get(x,y);if(a!==b)edge(y*stride+x,y*stride+x+1,Math.min(a,b),Math.max(a,b));}}
   const xy=k=>[k%stride-.5,Math.floor(k/stride)-.5];
   for(const k of [...levels.keys()].sort((a,b)=>a-b)){const g=levels.get(k);for(const [start,links] of g){while(links.length){let cur=start,raw=[xy(cur)],prev=-1;while(g.get(cur).length){let a=g.get(cur),next=a[0];if(a.length>1&&prev>=0){let [px,py]=xy(prev),[cx,cy]=xy(cur),best=-Infinity;for(let v of a){let [vx,vy]=xy(v),dot=(cx-px)*(vx-cx)+(cy-py)*(vy-cy);if(dot>best){best=dot;next=v}}}a.splice(a.indexOf(next),1);let back=g.get(next);back.splice(back.indexOf(cur),1);prev=cur;cur=next;raw.push(xy(cur));if(cur===start||raw.length>=8000)break;}if(raw.length>1)emit(raw,id);}}}
-  // Thin structures and residual islands: follow connected uncovered pixels, never jump across another colour.
-  // A brush-sized mark is used only where the offset contours did not cover the original region.
-  if(style!=='contours'||isPalette){for(let y=miny;y<=maxy;y++)for(let x=minx;x<=maxx;x++){let i=y*w+x;if(labels[i]!==id||covered[i])continue;let p=[[x,y]],cx=x,cy=y;stamp(cx,cy,id);for(let k=0;k<120;k++){let best=null,score=-Infinity;let reach=Math.max(2,Math.round(radius*2.7));for(let dy=-reach;dy<=reach;dy++)for(let dx=-reach;dx<=reach;dx++){if(!dx&&!dy)continue;let nx=cx+dx,ny=cy+dy;if(nx<0||nx>=w||ny<0||ny>=h)continue;let j=ny*w+nx;if(labels[j]!==id||covered[j])continue;let d=Math.hypot(dx,dy);if(d>reach*1.42)continue;let ok=true;for(let t=1;t<Math.ceil(d);t++){let a=Math.round(cx+dx*t/d),b=Math.round(cy+dy*t/d);if(labels[b*w+a]!==id){ok=false;break}}if(!ok)continue;let s=dist[j]-.13*d;if(p.length>1){let q=p[p.length-2],vx=cx-q[0],vy=cy-q[1];s+=.6*(vx*dx+vy*dy)/(Math.hypot(vx,vy)*d||1);}if(s>score){score=s;best=[nx,ny]}}if(!best)break;let [nx,ny]=best,l=Math.max(1,Math.ceil(Math.hypot(nx-cx,ny-cy)));for(let t=0;t<=l;t++)stamp(cx+(nx-cx)*t/l,cy+(ny-cy)*t/l,id);p.push(best);cx=nx;cy=ny;}if(p.length===1)p.push(p[0].slice());emit(p,id);}}
+  // Directional overlapping fills: alternate scan direction by region extent.
+  if(style!=='contours'||isPalette){
+    const vertical=(maxy-miny)>1.35*(maxx-minx), major=vertical?h:w, minor=vertical?w:h;
+    const gap=Math.max(1,Math.floor(width*.55));
+    const index=(a,b)=>vertical?a*w+b:b*w+a;
+    const point=(a,b)=>vertical?[b,a]:[a,b];
+    for(let b=0;b<minor;b+=gap){let a=0;while(a<major){while(a<major&&labels[index(a,b)]!==id)a++;let l=a;while(a<major&&labels[index(a,b)]===id)a++;if(a===l)continue;let r=a-1,mid=(l+r)/2;let lo=Math.min(mid,l+radius*.65),hi=Math.max(mid,r-radius*.65);if(r-l<2&&covered[index(l,b)])continue;emit([point(lo,b),point(hi,b)],id);}}
+    // Recover thin features missed between scanlines without long noisy walks.
+    for(let y=miny;y<=maxy;y++)for(let x=minx;x<=maxx;x++){let i=y*w+x;if(labels[i]!==id||covered[i])continue;let neighbors=0;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){let xx=x+dx,yy=y+dy;if(xx>=0&&xx<w&&yy>=0&&yy<h&&labels[yy*w+xx]===id)neighbors++;}if(!neighbors)continue;let xx=x;while(xx+1<=maxx&&labels[y*w+xx+1]===id&&!covered[y*w+xx+1]&&xx-x<Math.max(3,width*3))xx++;emit([[x,y],[xx,y]],id);}
+  }
  }
- if(!paths.length)throw Error('No drawable marks. The reference may be blank.');return {version:isPalette?2:1,width:w,height:h,strokeWidth:width,paths,...(isPalette?{palette:colors.map(hex),colors:ids,paletteSource:'SWITZ contour fidelity 4.3'}:{}),engine:'fidelity-4.3'};
+ if(!paths.length)throw Error('No drawable marks. The reference may be blank.');return {version:isPalette?2:1,width:w,height:h,strokeWidth:width,paths,...(isPalette?{palette:colors.map(hex),colors:ids,paletteSource:'SWITZ directional fidelity 4.4'}:{}),engine:'fidelity-4.3'};
 }
 root.SWITZFidelity={generate};if(typeof module!=='undefined')module.exports=root.SWITZFidelity;
 })(globalThis);
