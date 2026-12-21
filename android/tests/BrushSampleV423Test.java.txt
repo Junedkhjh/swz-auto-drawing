@@ -1,0 +1,13 @@
+package studio.swz.draw;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+import java.io.File;
+import java.util.Arrays;
+public class TestSample {
+ public static void main(String[] args)throws Exception{
+  for(String path:args){BufferedImage im=ImageIO.read(new File(path));int w=im.getWidth(),h=im.getHeight();int[] q=BrushSample.locate(w,h,(int)(h*.73),im::getRGB);if(q==null)throw new AssertionError("No colour indicator: "+path);int rgb=im.getRGB(q[0],q[1])&0xffffff;if(rgb>0x080808)throw new AssertionError("Wrong pixel: "+Integer.toHexString(rgb));System.out.println(w+"x"+h+" -> "+Arrays.toString(q)+" #"+String.format("%06X",rgb));}
+  if(BrushSample.locate(1080,2400,1730,(x,y)->0xff646464)!=null)throw new AssertionError("Flat toolbar should fail");
+  if(BrushSample.locate(1080,2400,2390,(x,y)->0xff000000)!=null)throw new AssertionError("Canvas exclusion failed");
+  System.out.println("PASS: screenshot detection + fail-closed tests");
+ }
+}

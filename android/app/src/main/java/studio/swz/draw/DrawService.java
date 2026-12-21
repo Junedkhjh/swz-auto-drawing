@@ -26,6 +26,7 @@ public class DrawService extends AccessibilityService {
     private List<String> palette;
     private Map<String,Point> swatches;
     private Point activeSample;
+    private int canvasBottom; private boolean detectSample;
     private String key="", currentColor="";
     private boolean running,armed,autoColor;
     private int pos,limit,session,activeWindow=-1,rejected,lastVerified=-1;
@@ -44,8 +45,8 @@ public class DrawService extends AccessibilityService {
     private void checkpoint(){if(!key.isEmpty())getSharedPreferences("drawing-checkpoint",MODE_PRIVATE).edit().putString("key",key).putInt("next",pos).putInt("limit",limit).apply();}
     int savedPosition(String k,int n){android.content.SharedPreferences p=getSharedPreferences("drawing-checkpoint",MODE_PRIVATE);return k.equals(p.getString("key",""))&&n==p.getInt("limit",-1)?Math.max(0,Math.min(n,p.getInt("next",0))):-1;}
     void stop(String reason){if(running)checkpoint();session++;h.removeCallbacksAndMessages(null);running=false;armed=false;activeWindow=-1;watchdog=null;status=reason+(limit>0?" [confirmed "+pos+"/"+limit+"]":"");}
-    void start(List<List<Geometry.P>> p,List<Integer> c,List<String> pal,int count,double pxPerMs,int delay,String k,int from,boolean automatic,Map<String,Point> sw,Point sample){
-        if(running)stop("Previous job paused.");paths=p;colors=c;palette=pal;limit=Math.min(count,p.size());pos=Math.min(from,limit);speed=pxPerMs;key=k;running=true;armed=true;autoColor=automatic;swatches=sw;activeSample=sample;currentColor="";rejected=0;lastVerified=-1;int token=++session;checkpoint();
+    void start(List<List<Geometry.P>> p,List<Integer> c,List<String> pal,int count,double pxPerMs,int delay,String k,int from,boolean automatic,Map<String,Point> sw,Point sample,int bottom){
+        if(running)stop("Previous job paused.");paths=p;colors=c;palette=pal;limit=Math.min(count,p.size());pos=Math.min(from,limit);speed=pxPerMs;key=k;running=true;armed=true;autoColor=automatic;swatches=sw;activeSample=sample;canvasBottom=bottom;detectSample=sample==null&&!pal.isEmpty();currentColor="";rejected=0;lastVerified=-1;int token=++session;checkpoint();
         if(pos>=limit){stop("All planned gestures already confirmed.");return;}
         // Never trust dialog confirmation as evidence of the actual brush colour.
         status="Opening ibisPaint X • "+pos+"/"+limit+" confirmed";
@@ -74,9 +75,15 @@ public class DrawService extends AccessibilityService {
             @Override public void onFailure(int error){if(token!=session||!running)return;clearWatch();if(retry<2)h.postDelayed(()->screenshot(token,check,retry+1),650);else stop("Paused: screenshot unavailable ("+error+"). Use manual colour passes.");}
         });
     }
+    private boolean resolveSample(Bitmap b){
+        if(!detectSample)return activeSample!=null;
+        int[] found=BrushSample.locate(b.getWidth(),b.getHeight(),canvasBottom,b::getPixel);
+        if(found==null){stop("Paused: could not locate the bottom brush colour square. Keep the full ibisPaint toolbar visible, or enter an optional sample override.");return false;}
+        activeSample=new Point(found[0],found[1]);return true;
+    }
     private void chooseColor(int token,String wanted){
         status="Verifying palette "+wanted+" • "+pos+"/"+limit;
-        screenshot(token,b->{if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);return;}Point pt=swatches.get(wanted);if(!match(b,pt,wanted)){stop("Paused: swatch "+wanted+" not visible at calibrated position. Select colour manually or recalibrate.");return;}
+        screenshot(token,b->{if(!resolveSample(b))return;if(match(b,activeSample,wanted)){currentColor=wanted;lastVerified=pos;next(token);return;}Point pt=swatches.get(wanted);if(!match(b,pt,wanted)){stop("Paused: swatch "+wanted+" not visible at calibrated position. Select colour manually or recalibrate.");return;}
             if(!live(token)){stop("Paused: target changed.");return;}
             Path p=new Path();p.moveTo(pt.x,pt.y);GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p,0,85)).build();watch(token,85);
             boolean ok=dispatchGesture(g,new GestureResultCallback(){@Override public void onCompleted(GestureDescription x){if(token!=session)return;clearWatch();h.postDelayed(()->screenshot(token,b2->{if(!match(b2,activeSample,wanted)){stop("Paused: active colour did not match "+wanted+". No strokes drawn in the wrong colour.");return;}currentColor=wanted;lastVerified=pos;next(token);},0),650);}@Override public void onCancelled(GestureDescription x){if(token==session)stop("Paused: colour selection cancelled.");}},h);
@@ -86,13 +93,14 @@ public class DrawService extends AccessibilityService {
     private void verifyBrush(int token,String wanted){
         status="Checking active brush "+wanted+" • "+pos+"/"+limit;
         screenshot(token,b->{
-            if(!match(b,activeSample,wanted)){stop("Paused: actual brush does not match "+wanted+". Set the requested colour and resume on the same canvas. No stroke sent for this pass.");return;}
+            if(!resolveSample(b))return;
+            if(!match(b,activeSample,wanted)){stop("Paused: expected "+wanted+"; detected "+(activeSample==null?"unknown":String.format(java.util.Locale.US,"#%06X",b.getPixel(activeSample.x,activeSample.y)&0xffffff))+". Set the requested brush colour; resume the same canvas. No stroke sent.");return;}
             currentColor=wanted;lastVerified=pos;next(token);
         },0);
     }
     private void next(int token){
-        if(token!=session||!running)return;if(pos>=limit){stop("Complete: all "+limit+" planned gestures confirmed (visual check still required).");return;}
-        if(!targetActive()){stop("Paused: ibisPaint X is not the same active portrait window.");return;}
+        if(token!=session||!running)return;if(pos>=limit){if("diagnostic".equals(key)&&Build.VERSION.SDK_INT>=30){status="Checking diagnostic marks…";h.postDelayed(()->screenshot(token,b->{int passed=0;for(List<Geometry.P> path:paths){Geometry.P a=path.get(0),z=path.get(path.size()-1);int hits=0;for(int i=1;i<=9;i++){int x=Math.round(a.x+(z.x-a.x)*i/10f),y=Math.round(a.y+(z.y-a.y)*i/10f);boolean dark=false;for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++){int xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=b.getWidth()||yy>=b.getHeight())continue;int c=b.getPixel(xx,yy);if(Math.max(Color.red(c),Math.max(Color.green(c),Color.blue(c)))<180)dark=true;}if(dark)hits++;}if(hits>=6)passed++;}stop("Diagnostic: "+passed+"/3 visible black lines detected; 3 gestures confirmed. "+(passed==3?"Brush delivery test passed.":"Check brush, canvas and Quick Eyedropper."));},0),650);}else stop("Complete: all "+limit+" planned gestures confirmed (visual check still required).");return;}
+        if(!targetActive()){stop("Paused: ibisPaint X is not the same active portrait window. Return to the same canvas, then resume.");return;}
         String wanted=palette.isEmpty()?"#000000":palette.get(colors.get(pos));
         if(!palette.isEmpty()||activeSample!=null){
             if(!wanted.equals(currentColor)){
